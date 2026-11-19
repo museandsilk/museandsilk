@@ -52,8 +52,6 @@ export function SettingsForm() {
         metaPixelId: form.get("metaPixelId"),
         gaMeasurementId: form.get("gaMeasurementId"),
         freeDeliveryThreshold: form.get("freeDeliveryThreshold"),
-        codReservationHours: form.get("codReservationHours"),
-        bankReservationHours: form.get("bankReservationHours"),
         taxEnabled: form.get("taxEnabled") === "on",
       };
       const response = await fetch("/api/admin/settings", {
@@ -140,14 +138,6 @@ export function SettingsForm() {
             <label>
               <span>Google Analytics Measurement ID</span>
               <input name="gaMeasurementId" defaultValue={settings.gaMeasurementId} placeholder="G-XXXXXXXXXX" />
-            </label>
-            <label>
-              <span>COD reservation hours</span>
-              <input type="number" min="1" name="codReservationHours" defaultValue={settings.codReservationHours} />
-            </label>
-            <label>
-              <span>Bank deposit reservation hours</span>
-              <input type="number" min="1" name="bankReservationHours" defaultValue={settings.bankReservationHours} />
             </label>
             <label className="admin-check">
               <input type="checkbox" name="taxEnabled" defaultChecked={settings.taxEnabled} />

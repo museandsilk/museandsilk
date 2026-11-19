@@ -22,6 +22,7 @@ import {
   suggestCity,
   toPostexPhone,
   trackPostexOrder,
+  cancelPostexOrder,
   type CourierOrderStatus,
   type PostexPickupAddress,
 } from "@/lib/postex";
@@ -35,6 +36,7 @@ const STALE_CLAIM_MS = 2 * 60 * 1000;
 const MAX_AUTO_ATTEMPTS = 3;
 const SYNC_MIN_INTERVAL_MS = 15 * 60 * 1000;
 const SYNC_BATCH = 25;
+const MAX_CANCEL_ATTEMPTS = 5;
 
 export type BookOverrides = {
   cityName?: string;
@@ -342,6 +344,120 @@ export async function autoBookJustPlacedOrder(orderId: string): Promise<CourierO
     console.error("Immediate PostEx booking failed for", orderId, error);
     return { state: "failed", message: "Couldn't reach PostEx just now.", willRetry: true };
   }
+}
+
+export type CourierCancelOutcome =
+  | { state: "none" } // there was no PostEx booking to remove
+  | { state: "cancelled"; trackingNumber: string }
+  | { state: "pending" } // a booking was being created right now; the scheduled sweep removes it once it exists
+  | { state: "failed"; trackingNumber: string; message: string };
+
+/**
+ * Removes an order's PostEx parcel because the ORDER itself was cancelled (by the owner in the admin,
+ * or by the customer tapping Cancel on WhatsApp). Never throws, and never touches the order's own
+ * status — the caller has already cancelled the order; this only keeps the courier in step.
+ *
+ * If PostEx refuses or can't be reached, the tracking number stays on the order and a failure is
+ * recorded; the scheduled sweep (retryCourierCancellations) tries again a few times and then emails
+ * the owner, so a cancelled order is never silently left booked with the courier.
+ */
+export async function cancelCourierBookingForOrder(orderId: string, actorEmail: string, reason: string): Promise<CourierCancelOutcome> {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!order) return { state: "none" };
+  const trackingNumber = order.postexTrackingNumber;
+  if (!trackingNumber) return { state: "none" };
+  if (trackingNumber === PENDING) return { state: "pending" };
+
+  const attempts = order.postexAutoAttempts;
+  const recordFailure = async (message: string): Promise<CourierCancelOutcome> => {
+    const next = Math.min(MAX_CANCEL_ATTEMPTS, Math.max(attempts, 0) + 1);
+    await db
+      .update(orders)
+      .set({ postexAutoAttempts: next, postexAutoError: `PostEx cancellation failed: ${message}` })
+      .where(eq(orders.id, orderId));
+    if (next >= MAX_CANCEL_ATTEMPTS) {
+      await db.insert(orderStatusHistory).values({
+        orderId,
+        fromStatus: order.orderStatus,
+        toStatus: order.orderStatus,
+        note: `Could not remove PostEx booking ${trackingNumber}: ${message} — please cancel it in the PostEx portal.`,
+        actorEmail: "system",
+      });
+      await sendAdminAlertEmail(
+        `Cancelled order ${order.orderNumber} is still booked with PostEx`,
+        `<p>Order <strong>${escapeHtml(order.orderNumber)}</strong> was cancelled, but its PostEx parcel <strong>${escapeHtml(trackingNumber)}</strong> could not be cancelled automatically:</p><p>${escapeHtml(message)}</p><p>Please cancel it in the PostEx portal so it isn't picked up.</p>`,
+      );
+    }
+    return { state: "failed", trackingNumber, message };
+  };
+
+  if (!isPostexConfigured()) return recordFailure("PostEx isn't configured.");
+
+  try {
+    await cancelPostexOrder(trackingNumber);
+  } catch (error) {
+    // Already cancelled at PostEx (e.g. cancelled by hand in their portal) counts as done.
+    let alreadyCancelled = false;
+    try {
+      const { transactionStatus } = await trackPostexOrder(trackingNumber);
+      alreadyCancelled = (transactionStatus ?? "").toLowerCase().includes("cancel");
+    } catch {
+      /* fall through to the failure below */
+    }
+    if (!alreadyCancelled) {
+      const message = error instanceof PostexError ? error.message : "Could not reach PostEx.";
+      if (!(error instanceof PostexError)) console.error("PostEx cancel failed", trackingNumber, error);
+      return recordFailure(message);
+    }
+  }
+
+  // Cleared only after PostEx confirmed. postexAutoAttempts is pinned at its cap so nothing tries to
+  // re-book an order that was deliberately cancelled.
+  await db
+    .update(orders)
+    .set({
+      postexTrackingNumber: null,
+      postexBookedAt: null,
+      postexStatus: null,
+      postexSyncedAt: null,
+      postexAutoAttempts: MAX_AUTO_ATTEMPTS,
+      postexAutoError: null,
+    })
+    .where(and(eq(orders.id, orderId), eq(orders.postexTrackingNumber, trackingNumber)));
+  await db.insert(orderStatusHistory).values({
+    orderId,
+    fromStatus: order.orderStatus,
+    toStatus: order.orderStatus,
+    note: `PostEx booking ${trackingNumber} cancelled (${reason})`,
+    actorEmail,
+  });
+  await auditLogEntry({ actorEmail, action: "order.postex_cancel", entityType: "order", entityId: orderId, detail: { trackingNumber, reason } });
+  return { state: "cancelled", trackingNumber };
+}
+
+/** Scheduled safety net: cancelled orders that still hold a PostEx booking (PostEx was down when the
+ * order was cancelled, or a booking finished creating just after the cancel). Retries a few times per
+ * order, then gives up with an email (see cancelCourierBookingForOrder). */
+export async function retryCourierCancellations(): Promise<{ checked: number; cancelled: number }> {
+  const rows = await db
+    .select({ id: orders.id })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.orderStatus, "cancelled"),
+        sql`${orders.postexTrackingNumber} is not null`,
+        ne(orders.postexTrackingNumber, PENDING),
+        lt(orders.postexAutoAttempts, MAX_CANCEL_ATTEMPTS),
+      ),
+    )
+    .orderBy(asc(orders.updatedAt))
+    .limit(10);
+  let cancelled = 0;
+  for (const row of rows) {
+    const outcome = await cancelCourierBookingForOrder(row.id, "system", "order was cancelled");
+    if (outcome.state === "cancelled") cancelled++;
+  }
+  return { checked: rows.length, cancelled };
 }
 
 /** Moves an order forward because the courier says so (picked up / delivered / returned), with the

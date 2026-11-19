@@ -5,6 +5,7 @@ import { orderStatusHistory, orders } from "@/db/schema";
 import { getAdminUser } from "@/lib/auth/admin-auth";
 import { auditLogEntry } from "@/lib/admin/audit";
 import { fulfillOrderReservation, releaseOrderReservation, restockReturnedOrder } from "@/lib/orders";
+import { autoBookJustPlacedOrder, cancelCourierBookingForOrder, type CourierCancelOutcome, type CourierOutcome } from "@/lib/postex-booking";
 
 export const dynamic = "force-dynamic";
 
@@ -74,10 +75,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   // "delivered" means physical stock is back (restockReturnedOrder adds it back to the shelf), but
   // a return straight from "shipped" (e.g. refused at the door, never delivered) never had its
   // stock permanently decremented in the first place, so it's just a reservation release.
+  let courierCancel: CourierCancelOutcome | null = null;
+  let courierBook: CourierOutcome | null = null;
   if (toStatus === "delivered") {
     await fulfillOrderReservation(id, admin.email);
   } else if (toStatus === "cancelled") {
     await releaseOrderReservation(id, "Order cancelled by admin", admin.email);
+    // Keep the courier in step: a cancelled order must not stay booked with PostEx.
+    courierCancel = await cancelCourierBookingForOrder(id, admin.email, "order cancelled by admin");
+  } else if (toStatus === "confirmed") {
+    // Confirming an order by hand books it with PostEx straight away (when automatic booking is on),
+    // exactly like a customer's own Confirm tap does. Never throws; a failure is reported to the admin
+    // and the order can still be booked from the order drawer.
+    courierBook = await autoBookJustPlacedOrder(id);
   } else if (toStatus === "returned") {
     if (order.orderStatus === "delivered") {
       await restockReturnedOrder(id, admin.email);
@@ -94,5 +104,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     detail: { from: order.orderStatus, to: toStatus, note },
   });
 
-  return Response.json({ order: row });
+  return Response.json({ order: row, courierCancel, courierBook });
 }

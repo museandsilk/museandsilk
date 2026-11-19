@@ -19,14 +19,10 @@ export function ProductView({
   product,
   crop,
   fallback,
-  codReservationHours,
-  bankReservationHours,
 }: {
   product: CatalogProduct;
   crop: string;
   fallback: string;
-  codReservationHours: number;
-  bankReservationHours: number;
 }) {
   const variants = product.variants.length
     ? product.variants
@@ -96,8 +92,7 @@ export function ProductView({
               Delivery &amp; returns <span>+</span>
             </summary>
             <p>
-              Nationwide delivery. Cash-on-delivery orders are reserved for {codReservationHours} hours; bank-deposit orders for{" "}
-              {bankReservationHours} hours. Final return eligibility appears before checkout.
+              Nationwide delivery. Your order is reserved for you until it is confirmed. Final return eligibility appears before checkout.
             </p>
           </details>
         </div>

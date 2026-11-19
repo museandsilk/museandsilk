@@ -446,7 +446,7 @@ export async function placeAdminOrder(raw: unknown, adminEmail: string, idempote
       paymentMethod: plan.paymentMethod,
       paymentStatus: plan.paymentStatus,
       orderStatus: "confirmed",
-      // Confirmed orders never expire (the expiry sweep only touches pending_confirmation ones).
+      // Orders never expire.
       reservationExpiresAt: null,
       notes: plan.notes,
       estimatedDeliveryDate: plan.estimatedDeliveryDate,

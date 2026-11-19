@@ -96,8 +96,6 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
           product={product}
           crop={crop}
           fallback={fallbackImage}
-          codReservationHours={settings.codReservationHours}
-          bankReservationHours={settings.bankReservationHours}
         />
       </section>
     </main>

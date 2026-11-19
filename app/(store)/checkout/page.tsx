@@ -551,7 +551,7 @@ export default function CheckoutPage() {
                     <input type="radio" name="payment" checked={payment === "cod"} onChange={() => setPayment("cod")} />
                     <span>
                       <strong>Cash on delivery</strong>
-                      <small>Reserved for {settings?.codReservationHours ?? 6} hours while we confirm your order.</small>
+                      <small>Reserved for you while we confirm your order.</small>
                     </span>
                   </label>
                   <label className={payment === "bank_deposit" ? "active" : ""}>
@@ -563,7 +563,7 @@ export default function CheckoutPage() {
                     />
                     <span>
                       <strong>Bank deposit</strong>
-                      <small>Reserved for {settings?.bankReservationHours ?? 6} hours while payment is verified.</small>
+                      <small>Reserved for you while payment is verified.</small>
                     </span>
                   </label>
                 </div>

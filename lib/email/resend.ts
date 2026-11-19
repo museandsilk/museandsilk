@@ -1,7 +1,6 @@
 import { Resend } from "resend";
 import { orderConfirmationEmail } from "./templates/order-confirmation";
 import { bankDepositInstructionsEmail } from "./templates/bank-deposit-instructions";
-import { reservationReminderEmail, type ReservationReminderPayload } from "./templates/reservation-reminder";
 import { checkoutOtpEmail } from "./templates/checkout-otp";
 
 function client(): Resend | null {
@@ -66,19 +65,6 @@ export async function sendOrderEmails(payload: OrderEmailPayload): Promise<void>
       html: bankDepositInstructionsEmail(payload),
     });
   }
-}
-
-/** "Your order is waiting" nudge for orders still pending_confirmation as their reservation
- * window approaches expiry — see lib/orders.ts's sendReservationReminders. Best-effort, same as
- * sendOrderEmails: never throws, since a reminder failing should never block the cron job. */
-export async function sendReservationReminderEmail(payload: ReservationReminderPayload): Promise<void> {
-  if (!payload.toEmail) return;
-  await send({
-    from: fromAddress(),
-    to: payload.toEmail,
-    subject: `Your order ${payload.orderNumber} is waiting — Muse & Silk`,
-    html: reservationReminderEmail(payload),
-  });
 }
 
 /** Sends the checkout verification code. Unlike the other senders here, this one is NOT

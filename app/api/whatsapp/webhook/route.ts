@@ -1,8 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { orders, orderStatusHistory } from "@/db/schema";
 import { releaseOrderReservation } from "@/lib/orders";
+import { cancelCourierBookingForOrder } from "@/lib/postex-booking";
 import { auditLogEntry } from "@/lib/admin/audit";
 import { sendWhatsAppText, toWhatsAppPhone } from "@/lib/whatsapp";
 
@@ -90,21 +91,34 @@ async function handleButtonReply(repliedToMessageId: string, buttonPayload: stri
   const toStatus = statusForButtonPayload(buttonPayload);
   if (!toStatus) return;
 
-  // Guarded the same way as every other contested order-status write in this codebase: the WHERE
-  // only matches an order that's both linked to this exact WhatsApp message AND still
-  // pending_confirmation, so a slow/duplicate webhook delivery (Meta does retry) or a tap arriving
-  // after the order was already handled some other way can never double-process the same order —
-  // the guarded UPDATE simply matches nothing the second time.
+  // Orders are never cancelled automatically, so a customer may reply long after ordering. "Confirm"
+  // only applies while the order is still pending. "Cancel" applies while it is pending OR already
+  // confirmed (they changed their mind before we started preparing it) — then its PostEx booking is
+  // removed too. Anything further along (processing, shipped, delivered…) is left to the owner.
+  //
+  // Guarded the same way as every other contested order-status write in this codebase: the WHERE only
+  // matches an order that's linked to this exact WhatsApp message AND still in the status we just read,
+  // so a duplicate webhook delivery (Meta retries) or a tap racing an admin change can never
+  // double-process the same order — the guarded UPDATE simply matches nothing the second time.
+  const cancellableFrom = toStatus === "cancelled" ? ["pending_confirmation", "confirmed"] : ["pending_confirmation"];
+  const [current] = await db
+    .select({ id: orders.id, orderStatus: orders.orderStatus })
+    .from(orders)
+    .where(and(eq(orders.whatsappMessageId, repliedToMessageId), inArray(orders.orderStatus, cancellableFrom)))
+    .limit(1);
+  if (!current) return;
+  const fromStatus = current.orderStatus;
+
   const [order] = await db
     .update(orders)
     .set({ orderStatus: toStatus, updatedAt: new Date() })
-    .where(and(eq(orders.whatsappMessageId, repliedToMessageId), eq(orders.orderStatus, "pending_confirmation")))
+    .where(and(eq(orders.id, current.id), eq(orders.orderStatus, fromStatus)))
     .returning();
   if (!order) return;
 
   await db.insert(orderStatusHistory).values({
     orderId: order.id,
-    fromStatus: "pending_confirmation",
+    fromStatus,
     toStatus,
     note: `Customer tapped "${toStatus === "confirmed" ? "Confirm" : "Cancel"}" on WhatsApp`,
     actorEmail: "customer",
@@ -112,6 +126,8 @@ async function handleButtonReply(repliedToMessageId: string, buttonPayload: stri
 
   if (toStatus === "cancelled") {
     await releaseOrderReservation(order.id, "Order cancelled by customer via WhatsApp", "customer");
+    // If it had already been booked with PostEx, take the parcel back off the courier too.
+    await cancelCourierBookingForOrder(order.id, "customer", "customer cancelled on WhatsApp");
   }
 
   await auditLogEntry({

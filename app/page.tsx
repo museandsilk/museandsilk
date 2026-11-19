@@ -36,7 +36,7 @@ export default async function Home() {
       <CampaignCarousel slides={campaignSlides} />
 
       <section className="service-strip" aria-label="Store benefits">
-        <p>Nationwide delivery</p><p>Cash on delivery</p><p>{settings.codReservationHours}-hour order reservation</p><p>WhatsApp assistance</p>
+        <p>Nationwide delivery</p><p>Cash on delivery</p><p>Order reserved for you</p><p>WhatsApp assistance</p>
       </section>
 
       <Reveal>

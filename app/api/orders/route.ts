@@ -23,7 +23,6 @@ import {
   releaseIdempotencyKey,
 } from "@/lib/idempotency";
 import { isCheckoutRateLimited } from "@/lib/auth/rate-limit";
-import { expireReservations } from "@/lib/orders";
 import { cleanPhone } from "@/lib/slug";
 import { checkCoupon, computeDiscountAmount } from "@/lib/coupons";
 import { isOtpTokenValid } from "@/lib/checkout/otp";
@@ -123,8 +122,6 @@ export async function POST(request: Request) {
   if (isCheckoutRateLimited(ip)) {
     return Response.json({ error: "Too many checkout attempts. Please wait a moment and try again." }, { status: 429 });
   }
-
-  await expireReservations();
 
   let body: Record<string, unknown>;
   try {
@@ -251,8 +248,8 @@ export async function POST(request: Request) {
   }
 
   const total = subtotal + deliveryCharge - discount;
-  const reservationHours = paymentMethod === "cod" ? settings?.codReservationHours ?? 6 : settings?.bankReservationHours ?? 6;
-  const reservationExpiresAt = new Date(Date.now() + reservationHours * 60 * 60 * 1000);
+  // No reservation deadline: the order (and its stock) is held until confirmed or cancelled.
+  const reservationExpiresAt: Date | null = null;
   const orderId = randomUUID();
   const orderNumber = generateOrderNumber();
 

@@ -1,5 +1,5 @@
 import { isPostexConfigured } from "@/lib/postex";
-import { autoBookConfirmedOrders, syncPostexStatuses } from "@/lib/postex-booking";
+import { autoBookConfirmedOrders, retryCourierCancellations, syncPostexStatuses } from "@/lib/postex-booking";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,12 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error("PostEx auto-book run failed", error);
     result.autoBookError = error instanceof Error ? error.message : "failed";
+  }
+  try {
+    result.cancelSweep = await retryCourierCancellations();
+  } catch (error) {
+    console.error("PostEx cancel sweep failed", error);
+    result.cancelSweepError = error instanceof Error ? error.message : "failed";
   }
   try {
     result.sync = await syncPostexStatuses();

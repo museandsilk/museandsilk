@@ -285,7 +285,20 @@ export function OrderDesk() {
       body: JSON.stringify({ toStatus, note: note || undefined }),
     });
     const result = await response.json();
-    setMessage(response.ok ? `Order moved to ${toStatus.replaceAll("_", " ")}.` : result.error ?? "Could not update order status.");
+    if (!response.ok) {
+      setMessage(result.error ?? "Could not update order status.");
+    } else {
+      let text = `Order moved to ${toStatus.replaceAll("_", " ")}.`;
+      const cancel = result.courierCancel as { state: string; trackingNumber?: string; message?: string } | null;
+      const book = result.courierBook as { state: string; trackingNumber?: string; message?: string } | null;
+      if (cancel?.state === "cancelled") text += ` PostEx booking ${cancel.trackingNumber} was cancelled too.`;
+      else if (cancel?.state === "failed") text += ` But the PostEx booking ${cancel.trackingNumber} could not be cancelled yet (${cancel.message}). It will be retried automatically; if it keeps failing you will get an email.`;
+      else if (cancel?.state === "pending") text += " A PostEx booking was just being created — it will be cancelled automatically in a few minutes.";
+      if (book?.state === "booked") text += ` Booked with PostEx — tracking ${book.trackingNumber}.`;
+      else if (book?.state === "created") text += ` Created at PostEx (tracking ${book.trackingNumber}); pickup booking completes automatically.`;
+      else if (book?.state === "failed") text += ` Could not book it with PostEx: ${book.message} Use "Book with PostEx" in the order drawer.`;
+      setMessage(text);
+    }
     if (response.ok) {
       setNote("");
       await refresh();
