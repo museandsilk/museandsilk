@@ -30,10 +30,12 @@ function buildCsp(nonce: string): string {
     // the small, fixed set of inline <script> tags, so style-src keeps 'unsafe-inline'.
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    `connect-src 'self' ${isDev ? "ws:" : ""} https://www.google-analytics.com https://connect.facebook.net https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://business-api.tiktok.com https://cloudflareinsights.com https://challenges.cloudflare.com https://apis.google.com`,
+    `connect-src 'self' ${isDev ? "ws:" : ""} https://www.google-analytics.com https://connect.facebook.net https://www.facebook.com https://analytics.tiktok.com https://analytics-ipv6.tiktokw.us https://business-api.tiktok.com https://cloudflareinsights.com https://challenges.cloudflare.com https://apis.google.com`,
     // Turnstile's checkout widget renders inside an iframe from challenges.cloudflare.com; the
     // Google Customer Reviews opt-in survey itself renders inside an iframe from google.com.
-    "frame-src https://challenges.cloudflare.com https://www.google.com",
+    // www.facebook.com: the Meta Pixel sends events too large for a simple image request through a
+    // hidden iframe/form post there. Without it those events (product and purchase data) are dropped.
+    "frame-src https://challenges.cloudflare.com https://www.google.com https://www.facebook.com",
     "frame-ancestors 'none'",
   ].join("; ");
 }
