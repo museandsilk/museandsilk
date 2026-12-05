@@ -20,15 +20,15 @@ function consented(): boolean {
   }
 }
 
-/** Runs `send` once the pixel(s) exist (they load lazily), for up to ~12 seconds. */
-function whenReady(send: (w: Win) => void) {
+/** Runs `send` once that pixel exists (they load lazily and independently), for up to ~12 seconds. */
+function whenReady<K extends "fbq" | "ttq">(pixel: K, send: (api: NonNullable<Win[K]>) => void) {
   if (typeof window === "undefined" || !consented()) return;
   let tries = 0;
   const attempt = () => {
-    const w = window as Win;
-    if (w.fbq || w.ttq) {
+    const api = (window as Win)[pixel];
+    if (api) {
       try {
-        send(w);
+        send(api);
       } catch {
         /* never break the shop */
       }
@@ -40,14 +40,13 @@ function whenReady(send: (w: Win) => void) {
 }
 
 function fire(event: { meta: string; tiktok: string }, items: TrackedItem[], value: number, extra: { eventId?: string } = {}) {
-  whenReady((w) => {
-    const contentIds = items.map((item) => item.sku);
-    const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
-    w.fbq?.(
+  const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
+  whenReady("fbq", (fbq) => {
+    fbq(
       "track",
       event.meta,
       {
-        content_ids: contentIds,
+        content_ids: items.map((item) => item.sku),
         content_name: items.map((item) => item.name).join(", "),
         content_type: "product",
         contents: items.map((item) => ({ id: item.sku, quantity: item.quantity, item_price: item.price })),
@@ -57,7 +56,9 @@ function fire(event: { meta: string; tiktok: string }, items: TrackedItem[], val
       },
       extra.eventId ? { eventID: extra.eventId } : undefined,
     );
-    w.ttq?.track(event.tiktok, {
+  });
+  whenReady("ttq", (ttq) => {
+    ttq.track(event.tiktok, {
       contents: items.map((item) => ({ content_id: item.sku, content_type: "product", content_name: item.name, quantity: item.quantity, price: item.price })),
       value,
       currency: CURRENCY,
