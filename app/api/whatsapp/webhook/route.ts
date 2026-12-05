@@ -3,7 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { orders, orderStatusHistory } from "@/db/schema";
 import { releaseOrderReservation } from "@/lib/orders";
-import { cancelCourierBookingForOrder } from "@/lib/postex-booking";
+import { autoBookJustPlacedOrder, cancelCourierBookingForOrder } from "@/lib/postex-booking";
 import { auditLogEntry } from "@/lib/admin/audit";
 import { sendWhatsAppText, toWhatsAppPhone } from "@/lib/whatsapp";
 
@@ -56,9 +56,11 @@ export async function POST(request: Request) {
     return new Response("Forbidden", { status: 403 });
   }
 
-  // Meta expects a fast 200 regardless of what's inside — it retries on non-2xx, and slow/failed
-  // acks can get the webhook subscription automatically disabled. Everything below is best-effort:
-  // errors are logged, never thrown back to Meta as a failure.
+  // Meta retries a webhook delivery (with backoff, for days) only when it gets a non-2xx. So if we
+  // couldn't save a customer's reply — the database is down, say — we must NOT answer 200, or that
+  // Confirm/Cancel tap is lost for good. Retries are safe: every status change below is a guarded
+  // UPDATE that matches nothing the second time. A body we can't parse is acknowledged (retrying
+  // can't fix it).
   try {
     const payload = JSON.parse(rawBody) as {
       entry?: Array<{ changes?: Array<{ value?: { messages?: WhatsAppButtonMessage[] } }> }>;
@@ -71,6 +73,7 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     console.error("WhatsApp webhook processing failed", error);
+    if (!(error instanceof SyntaxError)) return new Response("Temporary failure", { status: 500 });
   }
 
   return new Response("OK", { status: 200 });
@@ -144,4 +147,8 @@ async function handleButtonReply(repliedToMessageId: string, buttonPayload: stri
       ? `Your order #${order.orderNumber} has been confirmed. You can track it on our website: ${siteUrl}/track-order`
       : `Your order #${order.orderNumber} has been cancelled. Feel free to visit again anytime!`;
   await sendWhatsAppText(toWhatsAppPhone(order.customerPhone), replyText);
+
+  // Create the PostEx parcel right away instead of waiting for the scheduled job, which GitHub only
+  // runs every few hours in practice. Never throws; the scheduled job stays as the backup.
+  if (toStatus === "confirmed") await autoBookJustPlacedOrder(order.id);
 }

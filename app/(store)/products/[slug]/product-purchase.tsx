@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { ttqContent, ttqTrack } from "@/lib/tiktok";
+import { trackAddToCart, trackViewContent } from "@/lib/tracking";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { CatalogProduct, CatalogVariant } from "@/lib/commerce";
@@ -31,7 +31,7 @@ export function ProductPurchase({
   const selected = variants.find((variant) => variant.id === selectedId) ?? variants[0];
 
   useEffect(() => {
-    ttqTrack("ViewContent", { contents: [ttqContent(variants[0].sku, product.name)], value: variants[0].price, currency: "PKR" });
+    trackViewContent({ sku: variants[0].sku, name: product.name, price: variants[0].price, quantity: 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product.id]);
 
@@ -71,7 +71,7 @@ export function ProductPurchase({
       return;
     }
     setMessage("");
-    ttqTrack("AddToCart", { contents: [ttqContent(selected.sku, product.name)], value: selected.price, currency: "PKR" });
+    trackAddToCart({ sku: selected.sku, name: product.name, price: selected.price, quantity: 1 });
     if (buyNow) {
       router.push("/cart");
       return;

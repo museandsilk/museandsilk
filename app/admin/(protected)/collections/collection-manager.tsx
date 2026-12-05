@@ -6,6 +6,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { cropImageClientSide, processImageClientSide } from "@/lib/client-image-processing";
 import { ImageCropper } from "../campaign/image-cropper";
 import { AdminToast } from "../admin-toast";
+import { CategoryProductsCleanup, type CategoryProduct } from "./category-products-cleanup";
 
 const CARD_ASPECT = 3 / 4;
 const HERO_ASPECT = 21 / 9;
@@ -55,6 +56,7 @@ export function CollectionManager({ products }: { products: Product[] }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [categoryProducts, setCategoryProducts] = useState<CategoryProduct[]>([]);
   const [selected, setSelected] = useState<Collection | null>(null);
   const [message, setMessage] = useState("");
   const [imageBusyId, setImageBusyId] = useState<string | null>(null);
@@ -72,6 +74,11 @@ export function CollectionManager({ products }: { products: Product[] }) {
     const response = await fetch("/api/admin/categories", { cache: "no-store" });
     if (response.ok) setCategories((await response.json()).categories);
   }, []);
+  // Every product (any status) with its category — drives the per-category "Delete all products" count.
+  const refreshCategoryProducts = useCallback(async () => {
+    const response = await fetch("/api/admin/products", { cache: "no-store" });
+    if (response.ok) setCategoryProducts((await response.json()).products);
+  }, []);
   const refreshCollections = useCallback(async () => {
     const response = await fetch("/api/admin/collections", { cache: "no-store" });
     if (response.ok) {
@@ -85,9 +92,10 @@ export function CollectionManager({ products }: { products: Product[] }) {
     const timer = window.setTimeout(() => {
       void refreshCategories();
       void refreshCollections();
+      void refreshCategoryProducts();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [refreshCategories, refreshCollections]);
+  }, [refreshCategories, refreshCollections, refreshCategoryProducts]);
 
   async function createCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -398,6 +406,14 @@ export function CollectionManager({ products }: { products: Product[] }) {
                         </td>
                         <td>
                           <button form={`category-${category.id}`}>Save</button>
+                          <CategoryProductsCleanup
+                            categoryName={category.name}
+                            products={categoryProducts.filter((product) => product.categoryId === category.id)}
+                            onDone={async (text) => {
+                              setMessage(text);
+                              await Promise.all([refreshCategoryProducts(), refreshCollections()]);
+                            }}
+                          />
                           {/* This empty form carries no visible fields of its own — every input above
                               targets it via the HTML `form` attribute, since a <form> cannot be a
                               valid child of <tr> in table markup. */}

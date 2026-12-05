@@ -203,7 +203,7 @@ export function OrderDesk() {
       setMessage(
         data.booked
           ? `Booked with PostEx — tracking ${data.trackingNumber}.`
-          : `Created at PostEx — tracking ${data.trackingNumber}. The pickup booking will complete automatically within a few minutes (or press “Sync from PostEx”).`,
+          : `Created at PostEx — tracking ${data.trackingNumber}. It stays Unbooked until you generate a load sheet in the PostEx portal.`,
       );
       await openOrder(selectedId);
     } finally {
@@ -293,9 +293,9 @@ export function OrderDesk() {
       const book = result.courierBook as { state: string; trackingNumber?: string; message?: string } | null;
       if (cancel?.state === "cancelled") text += ` PostEx booking ${cancel.trackingNumber} was cancelled too.`;
       else if (cancel?.state === "failed") text += ` But the PostEx booking ${cancel.trackingNumber} could not be cancelled yet (${cancel.message}). It will be retried automatically; if it keeps failing you will get an email.`;
-      else if (cancel?.state === "pending") text += " A PostEx booking was just being created — it will be cancelled automatically in a few minutes.";
+      else if (cancel?.state === "pending") text += " A PostEx booking was just being created — it will be cancelled by the next scheduled sync, or press “Sync from PostEx”.";
       if (book?.state === "booked") text += ` Booked with PostEx — tracking ${book.trackingNumber}.`;
-      else if (book?.state === "created") text += ` Created at PostEx (tracking ${book.trackingNumber}); pickup booking completes automatically.`;
+      else if (book?.state === "created") text += ` Created at PostEx (tracking ${book.trackingNumber}), unbooked. Generate a load sheet in the PostEx portal when you want it collected.`;
       else if (book?.state === "failed") text += ` Could not book it with PostEx: ${book.message} Use "Book with PostEx" in the order drawer.`;
       setMessage(text);
     }
@@ -540,7 +540,7 @@ export function OrderDesk() {
                   {postex?.configured && postex.booking && (
                     <>
                       <p>
-                        Booked · tracking <strong>{postex.booking.trackingNumber}</strong>
+                        PostEx parcel · tracking <strong>{postex.booking.trackingNumber}</strong>
                         {postex.booking.bookedAt ? <small> · {new Date(postex.booking.bookedAt).toLocaleString("en-PK")}</small> : null}
                         <br />
                         <small>

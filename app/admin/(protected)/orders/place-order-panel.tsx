@@ -35,7 +35,7 @@ const TEMPLATE_URL = "/api/admin/orders/place/template";
 function courierText(courier: Courier | undefined): string {
   if (!courier || courier.state === "skipped") return "";
   if (courier.state === "booked") return `PostEx booked — tracking ${courier.trackingNumber}`;
-  if (courier.state === "created") return `PostEx parcel created (tracking ${courier.trackingNumber}) — pickup booking completes automatically`;
+  if (courier.state === "created") return `PostEx parcel created (tracking ${courier.trackingNumber}) — unbooked until you generate a load sheet in PostEx`;
   return `PostEx NOT booked: ${courier.message} ${courier.willRetry ? "It will be retried automatically." : "Fix the details and use “Book with PostEx” in the order drawer."}`;
 }
 

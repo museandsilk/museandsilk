@@ -13,7 +13,6 @@ import {
   buildNotes,
   buildOrderDetail,
   createPostexOrder,
-  generateLoadSheet,
   getDeliveryCities,
   getPickupAddresses,
   isPostexConfigured,
@@ -72,11 +71,12 @@ function siteUrl(): string {
 }
 
 /**
- * Books one order with PostEx: creates the parcel, then generates its load sheet so it's actually
- * queued for pickup (a created-but-unbooked parcel is never collected). Everything that can be
- * validated without side effects is checked first, so a rejected request never leaves an order
- * half-booked. If the load sheet step fails after the parcel exists, the tracking number is kept
- * (result.booked === false) and the scheduled sync finishes the booking on its next run.
+ * Creates one order's parcel at PostEx and records its tracking number. It deliberately does NOT
+ * generate a load sheet: the parcel stays "Unbooked" until the owner generates one load sheet for
+ * several parcels at once in the PostEx merchant portal, which is what turns them into "Booked" and
+ * queues them for pickup. (The scheduled status sync then picks up that change.) Everything that can
+ * be validated without side effects is checked first, so a rejected request never leaves an order
+ * half-created. result.booked is therefore always false; it is kept so callers don't change.
  */
 export async function bookOrderWithPostex(orderId: string, actorEmail: string, overrides: BookOverrides = {}): Promise<BookResult> {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
@@ -155,22 +155,13 @@ export async function bookOrderWithPostex(orderId: string, actorEmail: string, o
     .set({ postexTrackingNumber: trackingNumber, postexBookedAt: new Date(), postexStatus: "Unbooked", postexSyncedAt: new Date(), postexAutoError: null })
     .where(eq(orders.id, orderId));
 
-  let booked = false;
-  try {
-    await generateLoadSheet([trackingNumber], pickup.address);
-    booked = true;
-    await db.update(orders).set({ postexStatus: "Booked", postexSyncedAt: new Date() }).where(eq(orders.id, orderId));
-  } catch (error) {
-    console.error("PostEx load sheet failed — the scheduled sync will retry", trackingNumber, error);
-  }
+  const booked = false;
 
   await db.insert(orderStatusHistory).values({
     orderId,
     fromStatus: order.orderStatus,
     toStatus: order.orderStatus,
-    note: booked
-      ? `Booked with PostEx — tracking ${trackingNumber} (collect PKR ${invoicePayment.toLocaleString("en-PK")})`
-      : `Created at PostEx — tracking ${trackingNumber}; pickup booking will complete automatically`,
+    note: `Created at PostEx (unbooked) — tracking ${trackingNumber} (collect PKR ${invoicePayment.toLocaleString("en-PK")}). Generate a load sheet in the PostEx portal when you want it collected.`,
     actorEmail,
   });
   await auditLogEntry({
@@ -188,35 +179,11 @@ export async function bookOrderWithPostex(orderId: string, actorEmail: string, o
   if (!overrides.customerPhone && toPostexPhone(order.customerPhone)) {
     await sendWhatsAppText(
       toWhatsAppPhone(order.customerPhone),
-      `Your order #${order.orderNumber} has been handed to our courier, PostEx.\nTracking number: ${trackingNumber}\nTrack it any time: ${siteUrl()}/track-order`,
+      `Your order #${order.orderNumber} is confirmed and being prepared for dispatch with our courier, PostEx.\nTracking number: ${trackingNumber}\nTrack it any time: ${siteUrl()}/track-order`,
     );
   }
 
   return { ok: true, trackingNumber, booked };
-}
-
-/** Second half of a booking that got created but not queued for pickup (status still "Unbooked"):
- * generates the load sheet. Returns whether it succeeded. */
-async function finalizeUnbookedParcel(order: OrderRow): Promise<boolean> {
-  const trackingNumber = order.postexTrackingNumber;
-  if (!trackingNumber || trackingNumber === PENDING) return false;
-  try {
-    const addresses = await getPickupAddresses();
-    const pickup = defaultPickupAddress(addresses, "") ?? addresses.find((a) => a.addressType === "Default Address") ?? addresses[0];
-    await generateLoadSheet([trackingNumber], pickup?.address);
-    await db.update(orders).set({ postexStatus: "Booked", postexSyncedAt: new Date() }).where(eq(orders.id, order.id));
-    await db.insert(orderStatusHistory).values({
-      orderId: order.id,
-      fromStatus: order.orderStatus,
-      toStatus: order.orderStatus,
-      note: `PostEx pickup booking completed — tracking ${trackingNumber}`,
-      actorEmail: "system",
-    });
-    return true;
-  } catch (error) {
-    console.error("PostEx load sheet retry failed", trackingNumber, error);
-    return false;
-  }
 }
 
 const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -500,8 +467,8 @@ export type SyncSummary = { checked: number; updated: number; moved: number; fin
 
 /**
  * Refreshes each booked parcel's status from PostEx and, where it means something for the order
- * (courier has it / delivered / returned), advances the order. Also finishes any booking still stuck
- * at "Unbooked". Per-order throttled (SYNC_MIN_INTERVAL_MS) unless `force` or a specific `orderId`
+ * (courier has it / delivered / returned), advances the order. Parcels stay "Unbooked" until the owner generates a
+ * load sheet in the PostEx portal; this just notices when that happens. Per-order throttled (SYNC_MIN_INTERVAL_MS) unless `force` or a specific `orderId`
  * is given, so the 5-minute job stays cheap and a manual click always gets a fresh answer.
  */
 export async function syncPostexStatuses(options: { orderId?: string; force?: boolean } = {}): Promise<SyncSummary> {
@@ -531,9 +498,6 @@ export async function syncPostexStatuses(options: { orderId?: string; force?: bo
       await db.update(orders).set({ postexStatus: transactionStatus, postexSyncedAt: new Date() }).where(eq(orders.id, row.id));
       summary.updated++;
 
-      if ((transactionStatus ?? "").toLowerCase() === "unbooked" && row.orderStatus !== "shipped" && (await finalizeUnbookedParcel(row))) {
-        summary.finalized++;
-      }
       const target = orderStatusForPostexStatus(transactionStatus);
       if (target && (await applyCourierTransition(row, target, transactionStatus))) summary.moved++;
     } catch (error) {

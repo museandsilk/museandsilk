@@ -3,12 +3,14 @@
 import Link from "next/link";
 import Script from "next/script";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ttqContent, ttqTrack } from "@/lib/tiktok";
+import { trackInitiateCheckout, trackPurchase, type TrackedItem } from "@/lib/tracking";
 import { StoreHeader } from "@/app/(store)/_components/store-components";
 import { clearCart, readCart, type CartItem } from "@/lib/cart";
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 const GOOGLE_MERCHANT_ID = process.env.NEXT_PUBLIC_GOOGLE_MERCHANT_ID;
+
+const toTracked = (cart: CartItem[]): TrackedItem[] => cart.map((item) => ({ sku: item.sku, name: item.name, price: item.price, quantity: item.quantity }));
 
 type Zone = { id: string; name: string; deliveryCharge: number; estimatedDaysMin: number; estimatedDaysMax: number };
 type Settings = {
@@ -208,7 +210,7 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (startedCheckout.current || !items.length) return;
     startedCheckout.current = true;
-    ttqTrack("InitiateCheckout", { contents: items.map((item) => ttqContent(item.sku, item.name)), value: items.reduce((sum, item) => sum + item.price * item.quantity, 0), currency: "PKR" });
+    trackInitiateCheckout(toTracked(items), items.reduce((sum, item) => sum + item.price * item.quantity, 0));
   }, [items]);
 
   const subtotal = useMemo(() => items.reduce((sum, item) => sum + item.price * item.quantity, 0), [items]);
@@ -296,12 +298,8 @@ export default function CheckoutPage() {
         setItems([]);
         // Fire the actual conversion event — without this, Meta/Google only ever see PageViews and
         // have no signal that a purchase happened, which makes ad-spend optimization blind.
-        const trackers = window as Window & {
-          fbq?: (...args: unknown[]) => void;
-          gtag?: (...args: unknown[]) => void;
-        };
-        trackers.fbq?.("track", "Purchase", { value: data.total, currency: "PKR" });
-        ttqTrack("Purchase", { contents: items.map((item) => ttqContent(item.sku, item.name)), value: data.total, currency: "PKR" });
+        trackPurchase(toTracked(items), data.total, data.orderNumber);
+        const trackers = window as Window & { gtag?: (...args: unknown[]) => void };
         trackers.gtag?.("event", "purchase", {
           transaction_id: data.orderNumber,
           value: data.total,
